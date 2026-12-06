@@ -1,4 +1,4 @@
-# Monitor de disponibilidad de la API pública.
+# Monitor de disponibilidad de la API pública (TicketPro).
 #
 # Cada 5 minutos pide GET /health/ready (hasta 3 intentos, 30 s entre cada
 # uno). Si los 3 fallan, abre un issue; cuando vuelve a responder 200, lo
