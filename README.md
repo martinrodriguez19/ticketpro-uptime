@@ -15,6 +15,9 @@ No usa secretos. Solo usa la URL pública y el token automático del workflow, c
 - **Chequeo manual:** Actions → "Uptime API" → "Run workflow", con la URL vacía.
 - **Simular una caída:** "Run workflow" con una URL que no exista (por ejemplo `https://e-ticketpro.com/no-existe-uptime`). Abre el issue marcado como prueba manual. La próxima corrida normal, que puede ser manual o la programada, lo cierra.
 
+## Ver el historial
+Actions → "Uptime API": cada corrida dice "OK: HTTP 200" o el código que dio cada intento.
+
 ## Apagar
 Actions → "Uptime API" → "..." → **Disable workflow**. Para volver a prenderlo: "Enable workflow".
 
