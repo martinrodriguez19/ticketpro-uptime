@@ -1,0 +1,114 @@
+# Monitor de disponibilidad de la API pública.
+#
+# Cada 5 minutos pide GET /health/ready (hasta 3 intentos, 30 s entre cada
+# uno). Si los 3 fallan, abre un issue; cuando vuelve a responder 200, lo
+# comenta y lo cierra. No usa secretos: solo la URL pública y el token
+# automático del workflow (permiso para issues).
+#
+# Para apagarlo: Actions → "Uptime API" → "Disable workflow".
+name: Uptime API
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+    # Semanal: mantiene el cron habilitado (ver job "mantener").
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL a chequear (vacío = la de producción). Para simular una caída, una URL inexistente."
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+env:
+  URL_PROD: https://api.e-ticketpro.com/health/ready
+  TITULO: "API: /health/ready sin respuesta"
+
+jobs:
+  chequeo:
+    if: github.event.schedule != '23 4 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Chequear /health/ready
+        id: ping
+        env:
+          URL: ${{ inputs.url || env.URL_PROD }}
+        run: |
+          code=000
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$URL") || true
+            if [ "$code" = 200 ]; then
+              break
+            fi
+            echo "intento $i: HTTP $code"
+            if [ "$i" -lt 3 ]; then
+              sleep 30
+            fi
+          done
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = 200 ]; then
+            echo "estado=ok" >> "$GITHUB_OUTPUT"
+            echo "OK: HTTP 200"
+          else
+            echo "estado=caida" >> "$GITHUB_OUTPUT"
+            echo "::warning::$URL no respondió 200 en 3 intentos (último: HTTP $code)"
+          fi
+
+      - name: Abrir o cerrar el issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ inputs.url || env.URL_PROD }}
+          ESTADO: ${{ steps.ping.outputs.estado }}
+          CODE: ${{ steps.ping.outputs.code }}
+          CORRIDA: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # shellcheck disable=SC2016  # $ENV.TITULO es de jq, no de bash
+          abierto=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title == $ENV.TITULO)][0].number // empty')
+          ahora="$(date -u '+%Y-%m-%d %H:%M') UTC"
+          if [ "$ESTADO" = caida ]; then
+            if [ -n "$abierto" ]; then
+              echo "Sigue caída; el issue #$abierto ya está abierto."
+              exit 0
+            fi
+            prueba=""
+            if [ "$URL" != "$URL_PROD" ]; then
+              prueba="**Prueba manual** contra una URL distinta de la de producción."$'\n\n'
+            fi
+            cuerpo="${prueba}No hubo HTTP 200 de \`$URL\` en 3 intentos seguidos (30 s entre intentos).
+
+          - Último código: $CODE (000 = sin respuesta)
+          - Hora: $ahora
+          - Corrida: $CORRIDA
+
+          Este issue se cierra solo cuando el chequeo vuelve a dar 200."
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITULO" --body "$cuerpo"
+          elif [ -n "$abierto" ]; then
+            gh issue close "$abierto" --repo "$GITHUB_REPOSITORY" \
+              --comment "Volvió a responder HTTP 200 ($ahora). Corrida: $CORRIDA"
+          else
+            echo "Sin issue abierto; nada que hacer."
+          fi
+
+  # GitHub apaga los workflows programados de un repo público tras 60 días
+  # sin actividad. Una vez por semana se vuelve a habilitar con la API.
+  mantener:
+    if: github.event.schedule == '23 4 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Mantener habilitado el cron
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/uptime.yml/enable"
